@@ -1,83 +1,51 @@
-name: macOS CRD
+name: macOS VNC (Tailscale 5h)
 
 on:
   workflow_dispatch:
     inputs:
-      crd_command:
-        description: 'Cole o comando do CRD (ou só o código 4/...)'
-        required: true
-        type: string
-      crd_pin:
-        description: 'PIN de 6 dígitos'
+      vnc_password:
+        description: 'Senha para acessar o Mac'
         required: true
         default: '123456'
         type: string
-      machine_name:
-        description: 'Nome no CRD'
-        required: false
-        default: 'GitHub-macOS'
-        type: string
 
 jobs:
-  macos-crd:
+  macos-vnc:
     runs-on: macos-latest
-    timeout-minutes: 300
+    timeout-minutes: 300 # Mata em 5 horas
 
     steps:
-      - name: Instalar Chrome Remote Desktop
-        run: |
-          set -euo pipefail
-          curl -fsSL -o /tmp/crd.dmg "https://dl.google.com/chrome-remote-desktop/chromeremotedesktop.dmg"
-          MOUNT_DIR=$(hdiutil attach /tmp/crd.dmg -nobrowse -plist | plutil -extract system-entities xml1 -o - - | grep -o '/Volumes/[^<]*' | head -n 1)
-          cleanup() {
-            hdiutil detach "$MOUNT_DIR" -quiet || true
-            rm -f /tmp/crd.dmg
-          }
-          trap cleanup EXIT
-          sudo installer -pkg "$MOUNT_DIR/Chrome Remote Desktop Host.pkg" -target /
+      - name: Conectar ao Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: github-mac
 
-      - name: Extrair código e ativar CRD
+      - name: Ativar VNC nativo do macOS
         env:
-          CRD_COMMAND: ${{ github.event.inputs.crd_command }}
-          CRD_PIN: ${{ github.event.inputs.crd_pin }}
-          MACHINE_NAME: ${{ github.event.inputs.machine_name }}
+          VNC_PASS: ${{ github.event.inputs.vnc_password }}
         run: |
-          set -euo pipefail
+          sudo dscl . -passwd /Users/runner "$VNC_PASS"
 
-          RAW_INPUT=$(printf '%s' "$CRD_COMMAND" | tr -d '\r\n')
-          CODE=$(printf '%s' "$RAW_INPUT" | sed -nE "s/.*--code=['\"]?([^'\"[:space:]]+)['\"]?.*/\1/p")
-          CODE="${CODE:-$RAW_INPUT}"
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -allowAccessFor -allUsers -privs -all
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -clientopts -setvnclegacy -vnclegacy yes
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -clientopts -setvncpw -vncpw "$VNC_PASS"
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -restart -agent -console
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate
 
-          if [ -z "$CODE" ]; then
-            echo "Código OAuth vazio."
-            exit 1
-          fi
-
-          HOST_BIN=$(find /Library/PrivilegedHelperTools /opt/google/chrome-remote-desktop /Applications \
-            -type f \( -name "remoting_start_host" -o -name "start-host" \) 2>/dev/null | head -n 1 || true)
-
-          if [ -z "$HOST_BIN" ]; then
-            echo "Arquivos instalados pelo pacote do CRD:"
-            pkgutil --files com.google.ChromeRemoteDesktop.pkg 2>/dev/null || true
-            ls -la /Library/PrivilegedHelperTools /opt/google/chrome-remote-desktop 2>/dev/null || true
-            exit 1
-          fi
-
-          echo "Usando binário: $HOST_BIN"
-          chmod +x "$HOST_BIN" 2>/dev/null || true
-
-          sudo "$HOST_BIN" \
-            --code="$CODE" \
-            --redirect-url="https://remotedesktop.google.com/_/oauthredirect" \
-            --name="$MACHINE_NAME" \
-            --pin="$CRD_PIN"
-
-      - name: Manter ativo por ~5h e encerrar
+      - name: Mostrar IP para conectar
         run: |
-          set -euo pipefail
-          stop_host() {
-            sudo launchctl bootout system/org.chromium.chromoting 2>/dev/null || true
-            pkill -f "remoting_me2me_host" 2>/dev/null || true
-          }
-          trap stop_host EXIT
-          sleep 17940
+          echo "========================================"
+          echo "IP DO MAC NO TAILSCALE:"
+          tailscale ip -4
+          echo "========================================"
+          echo "Usuário: runner"
+          echo "Senha: (a que você digitou no Run workflow)"
+
+      - name: Manter ativo por ~5h
+        run: sleep 17940
