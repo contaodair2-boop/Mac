@@ -12,40 +12,49 @@ on:
 jobs:
   macos-vnc:
     runs-on: macos-latest
-    timeout-minutes: 300 # Mata em 5 horas
+    timeout-minutes: 300
 
     steps:
-      - name: Conectar ao Tailscale
-        uses: tailscale/github-action@v2
-        with:
-          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
-          hostname: github-mac
+      - name: Instalar e subir Tailscale (macOS)
+        env:
+          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TS_AUTHKEY" ]; then
+            echo "Falta o secret TAILSCALE_AUTHKEY."
+            exit 1
+          fi
+
+          brew install tailscale
+          TAILSCALED=$(command -v tailscaled || true)
+          [ -z "$TAILSCALED" ] && TAILSCALED="/opt/homebrew/bin/tailscaled"
+          [ ! -x "$TAILSCALED" ] && TAILSCALED="/usr/local/bin/tailscaled"
+
+          sudo mkdir -p /var/db/tailscale
+          sudo "$TAILSCALED" --state=/var/db/tailscale/tailscaled.state --socket=/var/run/tailscaled.sock > /tmp/tailscaled.log 2>&1 &
+          sleep 3
+
+          sudo tailscale --socket=/var/run/tailscaled.sock up \
+            --authkey="$TS_AUTHKEY" \
+            --hostname=github-mac
 
       - name: Ativar VNC nativo do macOS
         env:
           VNC_PASS: ${{ github.event.inputs.vnc_password }}
         run: |
+          set -euo pipefail
           sudo dscl . -passwd /Users/runner "$VNC_PASS"
 
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -configure -allowAccessFor -allUsers -privs -all
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -configure -clientopts -setvnclegacy -vnclegacy yes
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -configure -clientopts -setvncpw -vncpw "$VNC_PASS"
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -restart -agent -console
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -activate
+          ARD="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
+          sudo "$ARD" -activate -configure -access -on -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASS"
+          sudo "$ARD" -restart -agent -console || true
 
-      - name: Mostrar IP para conectar
+      - name: Mostrar IP Tailscale
         run: |
-          echo "========================================"
-          echo "IP DO MAC NO TAILSCALE:"
-          tailscale ip -4
-          echo "========================================"
+          set -euo pipefail
+          echo "IP Tailscale:"
+          sudo tailscale --socket=/var/run/tailscaled.sock ip -4 || true
           echo "Usuário: runner"
-          echo "Senha: (a que você digitou no Run workflow)"
 
       - name: Manter ativo por ~5h
         run: sleep 17940
