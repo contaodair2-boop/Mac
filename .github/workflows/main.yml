@@ -43,15 +43,28 @@ jobs:
           MACHINE_NAME: ${{ github.event.inputs.machine_name }}
         run: |
           set -euo pipefail
+
           RAW_INPUT=$(printf '%s' "$CRD_COMMAND" | tr -d '\r\n')
           CODE=$(printf '%s' "$RAW_INPUT" | sed -nE "s/.*--code=['\"]?([^'\"[:space:]]+)['\"]?.*/\1/p")
           CODE="${CODE:-$RAW_INPUT}"
 
-          HOST_BIN="/Library/PrivilegedHelperTools/ChromeRemoteDesktopHost.app/Contents/MacOS/remoting_start_host"
-          if [ ! -x "$HOST_BIN" ]; then
-            echo "Binário remoting_start_host não encontrado."
+          if [ -z "$CODE" ]; then
+            echo "Código OAuth vazio."
             exit 1
           fi
+
+          HOST_BIN=$(find /Library/PrivilegedHelperTools /opt/google/chrome-remote-desktop /Applications \
+            -type f \( -name "remoting_start_host" -o -name "start-host" \) 2>/dev/null | head -n 1 || true)
+
+          if [ -z "$HOST_BIN" ]; then
+            echo "Arquivos instalados pelo pacote do CRD:"
+            pkgutil --files com.google.ChromeRemoteDesktop.pkg 2>/dev/null || true
+            ls -la /Library/PrivilegedHelperTools /opt/google/chrome-remote-desktop 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "Usando binário: $HOST_BIN"
+          chmod +x "$HOST_BIN" 2>/dev/null || true
 
           sudo "$HOST_BIN" \
             --code="$CODE" \
