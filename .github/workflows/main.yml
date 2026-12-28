@@ -43,8 +43,6 @@ jobs:
           VNC_PASS: ${{ github.event.inputs.vnc_password }}
         run: |
           set -euo pipefail
-          sudo dscl . -passwd /Users/runner "$VNC_PASS"
-
           ARD="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
           sudo "$ARD" -activate -configure -access -on -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASS"
           sudo "$ARD" -restart -agent -console || true
@@ -52,9 +50,11 @@ jobs:
       - name: Mostrar IP Tailscale
         run: |
           set -euo pipefail
+          echo "========================================"
           echo "IP Tailscale:"
           sudo tailscale --socket=/var/run/tailscaled.sock ip -4 || true
-          echo "Usuário: runner"
+          echo "========================================"
+          echo "No app VNC, conecte usando só a senha que você digitou."
 
       - name: Manter ativo por ~5h
         run: sleep 17940
