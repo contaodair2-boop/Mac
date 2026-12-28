@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       vnc_password:
-        description: 'Senha para acessar o Mac'
+        description: 'Senha VNC (6 a 8 caracteres)'
         required: true
         default: '123456'
         type: string
@@ -38,23 +38,42 @@ jobs:
             --authkey="$TS_AUTHKEY" \
             --hostname=github-mac
 
-      - name: Ativar VNC nativo do macOS
+      - name: Ativar Screen Sharing / VNC e forçar sessão gráfica
         env:
           VNC_PASS: ${{ github.event.inputs.vnc_password }}
         run: |
           set -euo pipefail
+
+          # Garante que o daemon de Screen Sharing está habilitado
+          sudo launchctl enable system/com.apple.screensharing 2>/dev/null || true
+          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist 2>/dev/null || true
+
+          # Configura ARD/VNC legado com a senha definida no input
           ARD="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
-          sudo "$ARD" -activate -configure -access -on -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASS"
+          sudo "$ARD" -activate -configure -access -on \
+            -allowAccessFor -allUsers \
+            -privs -all \
+            -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PASS"
+
           sudo "$ARD" -restart -agent -console || true
+
+          # Tenta reiniciar loginwindow e screensharing para subir o Aqua/Finder
+          sudo launchctl kickstart -k system/com.apple.loginwindow 2>/dev/null || true
+          sleep 4
+          sudo launchctl kickstart -k system/com.apple.screensharing 2>/dev/null || true
+          sleep 3
+
+          echo "Usuário no console:"
+          stat -f '%Su' /dev/console || true
 
       - name: Mostrar IP Tailscale
         run: |
           set -euo pipefail
+          TS_IP=$(sudo tailscale --socket=/var/run/tailscaled.sock ip -4 | head -n 1)
           echo "========================================"
-          echo "IP Tailscale:"
-          sudo tailscale --socket=/var/run/tailscaled.sock ip -4 || true
+          echo "ENDEREÇO VNC: ${TS_IP}:5900"
+          echo "SENHA: (a que você digitou no Run workflow)"
           echo "========================================"
-          echo "No app VNC, conecte usando só a senha que você digitou."
 
       - name: Manter ativo por ~5h
         run: sleep 17940
